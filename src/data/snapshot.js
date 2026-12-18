@@ -5,7 +5,7 @@
 // with no installs allowed) -- geocode once wherever Node is available,
 // then import the finished result anywhere with just a browser.
 
-import { escapeHtml, downloadBlob, safeFileName } from '../core/util.js?v=20261027a';
+import { escapeHtml, downloadBlob, safeFileName } from '../core/util.js?v=20261218a';
 
 export function exportBrandSnapshot(brand, accounts) {
   const snapshot = {
@@ -343,9 +343,13 @@ export async function parseSnapshotFile(file) {
   if (!data || typeof data !== 'object') throw new Error('This file doesn\'t look like an Account Atlas snapshot or backup.');
   if (Array.isArray(data.lists)) {
     const out = data.lists.map(cleanList).filter(Boolean);
-    if (!out.length) throw new Error('This backup file has no lists in it.');
+    // The county sales report rides along too (2026-12-18), so a backup with
+    // only a report and no lists is still a real backup.
+    const hasReport = data.countyReport && typeof data.countyReport === 'object';
+    if (!out.length && !hasReport) throw new Error('This backup file has no lists in it.');
     // Brand priorities ride along in an all-lists backup (2026-10-23).
     if (data.priorities && typeof data.priorities === 'object') out.priorities = data.priorities;
+    if (hasReport) out.countyReport = data.countyReport;
     return out;
   }
   const single = cleanList(data);
@@ -358,11 +362,12 @@ export async function parseSnapshotFile(file) {
 // One file holding every list (brands plus all their accounts with resolved
 // coordinates), so a phone's whole setup can be saved or moved in one go.
 // Import it back through the same Import button as a single snapshot.
-export function exportAllLists(brands, accounts, priorities = null) {
+export function exportAllLists(brands, accounts, priorities = null, countyReport = null) {
   const backup = {
     formatVersion: 2,
     exportedAt: new Date().toISOString(),
     ...(priorities ? { priorities } : {}),
+    ...(countyReport ? { countyReport } : {}),
     lists: brands.map((brand) => ({
       brand,
       accounts: accounts.filter((a) => a.brandId === brand.id),

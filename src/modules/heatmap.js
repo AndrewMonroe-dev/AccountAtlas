@@ -6,12 +6,14 @@
 // county's "total" is the sum over its accounts, its "average" is that total
 // divided by ALL the brand's accounts in the county (sold or not).
 
-import { normalizeCountyName } from '../core/util.js?v=20261027a';
+import { normalizeCountyName } from '../core/util.js?v=20261218a';
 
 const MODE_KEY = 'aa-heat-v1';
 const SKU_OFF_KEY = 'aa-heat-skus-v1';
 
-export const HEAT_MODES = ['sold', 'total', 'avg'];
+// The last three shade the county sales report (src/modules/countyReport.js):
+// cases now, cases before, change in cases.
+export const HEAT_MODES = ['sold', 'total', 'avg', 'rep-cur', 'rep-prev', 'rep-chg'];
 
 // Seven clearly different shades, palest to darkest. Counties are sorted into
 // bands (not shaded on a smooth scale) so neighbouring totals still get
@@ -78,7 +80,11 @@ export function countyHeat(accounts, skuSet, measure) {
     if (v.value > max) max = v.value;
   });
   const bands = heatBands([...values.values()].map((v) => v.value));
-  return { values, max, measure, colorFor: bands.colorFor, legend: bands.legend };
+  const legend = bands.legend.map((l) => ({ ...l, label: l.min === l.max ? formatAmount(l.min) : `${formatAmount(l.min)} to ${formatAmount(l.max)}` }));
+  return {
+    values, max, measure, colorFor: bands.colorFor, legend,
+    legendTitle: 'Darker means more. Counties are sorted into up to 7 bands holding about the same number of counties each, so the colors stay distinct.',
+  };
 }
 
 export function formatAmount(n) {

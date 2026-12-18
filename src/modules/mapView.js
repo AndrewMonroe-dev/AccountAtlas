@@ -2,8 +2,8 @@
 // Both live on the same map instance; Leaflet's own zoom handles the
 // transition, no separate "view mode" toggle needed once real tiles are in.
 
-import { formatAmount } from './heatmap.js?v=20261027a';
-import { escapeHtml, normalizeCountyName } from '../core/util.js?v=20261027a';
+import { formatAmount } from './heatmap.js?v=20261218a';
+import { escapeHtml, normalizeCountyName } from '../core/util.js?v=20261218a';
 
 let map = null;
 let countyLayer = null;
@@ -107,6 +107,9 @@ export function renderChoropleth(countyStats, heat = null, shadeOn = true) {
     if (!shadeOn) return { color: 'var(--line)', weight: 1, fillColor: 'transparent', fillOpacity: 0.05 };
     if (heat) {
       const h = heatBy.get(key);
+      // A county report also shades the counties it does not list (no sales),
+      // so they read differently from "nothing loaded".
+      if (!h && heat.missingColor) return { color: 'var(--line)', weight: 1, fillColor: heat.missingColor, fillOpacity: 0.6 };
       return { color: 'var(--line)', weight: 1, fillColor: h ? heat.colorFor(h.value) : 'transparent', fillOpacity: h ? 0.85 : 0.05 };
     }
     const st = stats.get(key);
@@ -118,6 +121,7 @@ export function renderChoropleth(countyStats, heat = null, shadeOn = true) {
     const name = escapeHtml(feature.properties.name);
     const key = normalizeCountyName(feature.properties.name);
     const h = heat ? heatBy.get(key) : null;
+    if (heat && heat.tooltip) return heat.tooltip(feature.properties.name, h);
     if (h) {
       return `<strong>${name} County</strong><br>${formatAmount(h.volume)} total &middot; ${h.accounts} account${h.accounts === 1 ? '' : 's'}<br>${formatAmount(h.accounts ? h.volume / h.accounts : 0)} per account`;
     }

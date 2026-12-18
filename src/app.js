@@ -1,25 +1,28 @@
-import { splashDone } from './modules/splash.js?v=20261027a';
-import * as db from './core/db.js?v=20261027a';
-import { escapeHtml, normalizeCountyName, loadScriptOnce, newId, parseLatLon, inMichigan } from './core/util.js?v=20261027a';
-import { parseBrandWorkbook, brandStats, normalizeAddressKey } from './data/excelParser.js?v=20261027a';
-import { diffLists, describeDiff } from './data/diff.js?v=20261027a';
-import { exportAddressesForGeocoding, importCoordinates, exportFilteredAccounts } from './data/csvTools.js?v=20261027a';
-import { exportBrandSnapshot, exportAllLists, exportStandaloneViewer, parseSnapshotFile } from './data/snapshot.js?v=20261027a';
+import { splashDone } from './modules/splash.js?v=20261218a';
+import * as db from './core/db.js?v=20261218a';
+import { escapeHtml, normalizeCountyName, loadScriptOnce, newId, parseLatLon, inMichigan } from './core/util.js?v=20261218a';
+import { parseBrandWorkbook, brandStats, normalizeAddressKey } from './data/excelParser.js?v=20261218a';
+import { diffLists, describeDiff } from './data/diff.js?v=20261218a';
+import { exportAddressesForGeocoding, importCoordinates, exportFilteredAccounts } from './data/csvTools.js?v=20261218a';
+import { exportBrandSnapshot, exportAllLists, exportStandaloneViewer, parseSnapshotFile } from './data/snapshot.js?v=20261218a';
 import {
   initMap, renderChoropleth, renderPins, flyToCounty, getMap, mapsUrlFor,
   renderRouteStops, showUserLocation, fitToPoints, focusAccount, setPinsVisible, closeDetailPanel, isDetailOpen,
   beginPlacement, cancelPlacement, isPlacing,
-} from './modules/mapView.js?v=20261027a';
+} from './modules/mapView.js?v=20261218a';
 import {
   countyHeat, formatAmount, loadHeatMode, saveHeatMode, loadHeatOn, saveHeatOn, loadDotsOn, saveDotsOn, loadSkuOff, saveSkuOff,
-} from './modules/heatmap.js?v=20261027a';
+} from './modules/heatmap.js?v=20261218a';
 import {
   IGNORE, norm, defaultPriorities, loadPriorities, savePriorities, cleanPriorities, flatOrder, todayString, matchSkus, moveEntry, addEntry, removeEntry, setOnPremise,
-} from './modules/priorities.js?v=20261027a';
-import { buildBriefs, splitRows, shortSku, rankBestBets } from './modules/brief.js?v=20261027a';
+} from './modules/priorities.js?v=20261218a';
+import {
+  REPORT_MODES, REPORT_STORAGE_KEY, parseCountyReport, cleanReport, loadReport, saveReport, reportHeat, reportSummary,
+} from './modules/countyReport.js?v=20261218a';
+import { buildBriefs, splitRows, shortSku, rankBestBets } from './modules/brief.js?v=20261218a';
 import {
   MAX_STOPS, LEG_SIZE, haversineMiles, optimizeOrder, pathMiles, googleRouteUrl, routeLegs, legUrl, stopFromAccount, stopFromPlace, placeStopId, loadRoute, saveRoute,
-} from './modules/route.js?v=20261027a';
+} from './modules/route.js?v=20261218a';
 
 const BRAND_COLORS = ['#a97a2e', '#35748c', '#6f5a70', '#4f7a4b', '#a1442f', '#7a5a9e'];
 
@@ -33,7 +36,7 @@ const GEOCODE_RELAY_URL = location.hostname.endsWith('.github.io')
 
 // Browser storage keys that belong to the data, wiped by "Clear all data".
 // View preferences (shade mode, dots, nearby) and brand priorities stay.
-const DATA_STORAGE_KEYS = ['aa-route-v1', 'aa-lists-off-v1', 'aa-heat-skus-v1', 'aa-match-overrides'];
+const DATA_STORAGE_KEYS = ['aa-route-v1', 'aa-lists-off-v1', 'aa-heat-skus-v1', 'aa-match-overrides', REPORT_STORAGE_KEY];
 
 const state = {
   brands: [],           // [{id, name, color}]
@@ -43,6 +46,7 @@ const state = {
   heatMode: loadHeatMode(), // 'sold' (penetration) | 'total' | 'avg' (volume heatmap)
   heatOn: loadHeatOn(),     // county shading drawn on the map
   dotsOn: loadDotsOn(),     // account dots drawn on the map
+  report: loadReport(),     // county sales report (counties only, no accounts), or null
 };
 
 function brandsById() {
@@ -123,6 +127,7 @@ function render() {
   const accts = visibleAccounts();
   renderStats(accts);
   renderUnmappedBadge();
+  renderReportStatus();
   const { heat, note, brand } = computeHeat(accts);
   renderHeatBar(note, brand, heat);
   renderChoropleth(countyStatsFor(accts), heat, state.heatOn);
@@ -150,8 +155,19 @@ function heatSkuSet(brand) {
   return new Set((brand.skuList || []).filter((s) => !off.has(s)));
 }
 
+// The mode actually drawn: a report mode with no report loaded, or a list mode
+// with no lists, falls back to the other kind.
+function effectiveHeatMode() {
+  const isReport = REPORT_MODES.includes(state.heatMode);
+  if (isReport && !state.report) return 'sold';
+  if (!isReport && !state.brands.length && state.report) return 'rep-cur';
+  return state.heatMode;
+}
+
 function computeHeat(accts) {
-  if (!state.heatOn || state.heatMode === 'sold') return { heat: null, note: '', brand: null };
+  const mode = effectiveHeatMode();
+  if (!state.heatOn || mode === 'sold') return { heat: null, note: '', brand: null };
+  if (REPORT_MODES.includes(mode)) return { heat: reportHeat(state.report, mode), note: reportSummary(state.report), brand: null };
   const brand = heatBrand();
   if (!brand) return { heat: null, note: 'Turn a list on to see its volume.', brand: null };
   const mine = accts.filter((a) => a.brandId === brand.id);
@@ -159,7 +175,7 @@ function computeHeat(accts) {
     return { heat: null, brand, note: `Showing sold % for now. Re-upload "${brand.name}" to see volume (the stored list only has sold or unsold).` };
   }
   const skus = heatSkuSet(brand);
-  const heat = countyHeat(mine, skus, state.heatMode);
+  const heat = countyHeat(mine, skus, mode);
   const total = (brand.skuList || []).length;
   const parts = [`${brand.name}`, `${skus.size} of ${total} SKUs`];
   if (state.activeBrandIds.size > 1) parts.push(`first of ${state.activeBrandIds.size} lists on, turn the others off to pick another`);
@@ -168,20 +184,25 @@ function computeHeat(accts) {
 
 function renderHeatBar(note, brand, heat) {
   const bar = document.getElementById('heat-bar');
-  bar.hidden = state.brands.length === 0;
-  const modes = [['sold', 'Sold %'], ['total', 'Volume total'], ['avg', 'Volume per account']];
-  const bandLabel = (l) => (l.min === l.max ? formatAmount(l.min) : `${formatAmount(l.min)} to ${formatAmount(l.max)}`);
+  bar.hidden = state.brands.length === 0 && !state.report;
+  const mode = effectiveHeatMode();
+  const modes = state.brands.length ? [['sold', 'Sold %'], ['total', 'Volume total'], ['avg', 'Volume per account']] : [];
+  if (state.report) {
+    const r = state.report;
+    modes.push(['rep-cur', `Report ${r.curYear}`], ['rep-prev', `Report ${r.prevYear}`], ['rep-chg', 'Report change']);
+  }
   const legend = heat
-    ? `<span class="heat-legend" title="Darker means more. Counties are sorted into up to 7 bands holding about the same number of counties each, so the colors stay distinct.">`
-      + heat.legend.map((l) => `<span class="heat-band"><i style="background:${l.color}"></i>${bandLabel(l)}</span>`).join('')
+    ? `<span class="heat-legend" title="${escapeHtml(heat.legendTitle || '')}">`
+      + heat.legend.map((l) => `<span class="heat-band"><i style="background:${l.color}"></i>${escapeHtml(l.label)}</span>`).join('')
+      + (heat.missingColor ? `<span class="heat-band"><i style="background:${heat.missingColor}"></i>not in report</span>` : '')
       + '</span>'
     : '';
   const heatBtn = `<button class="heat-btn" id="heat-toggle-btn" aria-pressed="${state.heatOn}" title="Show or hide the county shading">Heat: ${state.heatOn ? 'on' : 'off'}</button>`;
   const dotsBtn = `<button class="heat-btn" id="dots-btn" aria-pressed="${state.dotsOn}" title="Show or hide the account dots so only the county shading shows">Dots: ${state.dotsOn ? 'on' : 'off'}</button>`;
-  const skuBtn = state.heatMode !== 'sold' && brand && heat
+  const skuBtn = mode !== 'sold' && brand && heat
     ? '<button class="heat-btn sku-btn" id="sku-btn" aria-haspopup="dialog">SKUs</button>' : '';
   bar.innerHTML = `<span class="heat-label">Shade</span>`
-    + modes.map(([m, label]) => `<button class="heat-btn${state.heatMode === m ? ' on' : ''}" data-mode="${m}" aria-pressed="${state.heatMode === m}">${label}</button>`).join('')
+    + modes.map(([m, label]) => `<button class="heat-btn${mode === m ? ' on' : ''}" data-mode="${m}" aria-pressed="${mode === m}">${escapeHtml(label)}</button>`).join('')
     + heatBtn + dotsBtn + skuBtn
     + '<button class="heat-btn" id="prio-btn" title="Your brand priority order and focus periods">Priorities</button>' + legend
     + (note ? `<span class="heat-note">${escapeHtml(note)}</span>` : '');
@@ -210,7 +231,7 @@ function renderHeatBar(note, brand, heat) {
   });
   const sb = document.getElementById('sku-btn');
   if (sb) sb.addEventListener('click', () => toggleSkuPanel(brand));
-  if (skuPanelBrandId && (!brand || brand.id !== skuPanelBrandId || state.heatMode === 'sold')) closeSkuPanel();
+  if (skuPanelBrandId && (!brand || brand.id !== skuPanelBrandId || mode === 'sold')) closeSkuPanel();
   // The bar can change height (the legend wraps on a narrow window), so the map
   // re-measures every time, not only when the bar appears.
   if (getMap()) getMap().invalidateSize();
@@ -1060,6 +1081,68 @@ async function handleUpload() {
 }
 
 // ---------------------------------------------------------------
+// County sales report (2026-12-18) -- one row per county with cases for
+// two periods. Shades the map by county with no accounts behind it. One
+// report at a time, kept in browser storage, carried in the all-lists backup.
+// ---------------------------------------------------------------
+
+function renderReportStatus() {
+  const r = state.report;
+  const el = document.getElementById('report-status');
+  document.getElementById('report-remove-btn').hidden = !r;
+  document.getElementById('report-upload-btn').textContent = r ? 'Replace county sales report' : '+ Upload county sales report';
+  if (!r) return;
+  const loaded = r.uploadedAt ? new Date(r.uploadedAt).toLocaleDateString() : '';
+  el.textContent = [
+    r.fileName || 'County report',
+    `${r.counties.length} counties${r.missingCounties ? `, ${r.missingCounties} with no sales` : ''}`,
+    r.period,
+    loaded ? `loaded ${loaded}` : '',
+  ].filter(Boolean).join(' · ') + '. Pick a Report shade above the map.';
+}
+
+async function handleReportFile(file) {
+  if (!file) return;
+  try {
+    await loadScriptOnce('vendor/xlsx/xlsx.full.min.js');
+    let parsed;
+    try {
+      parsed = parseCountyReport(await file.arrayBuffer(), file.name);
+    } catch (err) {
+      alert(`Could not read the county report: ${err.message}`);
+      return;
+    }
+    if (state.report && !confirm(`Replace your current county report (${state.report.fileName || 'loaded ' + state.report.uploadedAt.slice(0, 10)}) with ${file.name}?`)) return;
+    if (!saveReport(parsed.report)) {
+      alert('This browser would not store the county report (storage is blocked or full). Nothing was changed.');
+      return;
+    }
+    state.report = parsed.report;
+    state.heatMode = 'rep-cur';
+    saveHeatMode(state.heatMode);
+    state.heatOn = true;
+    saveHeatOn(true);
+    closeSkuPanel();
+    render();
+    if (parsed.warnings.length) {
+      const shown = parsed.warnings.slice(0, 20);
+      if (parsed.warnings.length > shown.length) shown.push(`...and ${parsed.warnings.length - shown.length} more.`);
+      alert(`Loaded ${parsed.report.counties.length} counties, with notes:\n${shown.join('\n')}`);
+    }
+  } catch (err) {
+    alert(`County report upload failed: ${err.message}`);
+  }
+}
+
+function removeReport() {
+  if (!state.report) return;
+  if (!confirm('Remove the county sales report from this browser? Upload the Excel file again to bring it back.')) return;
+  saveReport(null);
+  state.report = null;
+  render();
+}
+
+// ---------------------------------------------------------------
 // Snapshot import -- brings in one or many lists (including already-
 // resolved coordinates) from single-list snapshot files and/or an
 // all-lists backup. No Excel, no geocoding, no Node needed on the machine
@@ -1089,17 +1172,19 @@ async function importSnapshotFiles(files) {
   const incoming = new Map();
   const problems = [];
   let importedPrio = null;
+  let importedReport = null;
   for (const file of files) {
     try {
       const parsed = await parseSnapshotFile(file);
       if (parsed.priorities) importedPrio = parsed.priorities;
+      if (parsed.countyReport) importedReport = cleanReport(parsed.countyReport) || importedReport;
       parsed.forEach((list) => incoming.set(list.brand.name.toLowerCase(), list));
     } catch (err) {
       problems.push(`${file.name}: ${err.message}`);
     }
   }
   const lists = [...incoming.values()];
-  if (!lists.length) {
+  if (!lists.length && !importedReport) {
     alert('Could not import anything.\n' + problems.join('\n'));
     return;
   }
@@ -1148,10 +1233,28 @@ async function importSnapshotFiles(files) {
       prioNote = '\n\nKept your current brand priorities.';
     }
   }
+  // County sales report in a backup: same rule as the priorities, a restore
+  // never replaces a different report without asking.
+  let reportNote = '';
+  if (importedReport) {
+    const same = state.report && JSON.stringify({ ...state.report, uploadedAt: '' }) === JSON.stringify({ ...importedReport, uploadedAt: '' });
+    if (same) {
+      reportNote = '\n\nThe county report in the backup matches the one you have.';
+    } else if (!state.report || confirm(`This backup includes a county sales report (${importedReport.fileName || importedReport.period || 'no name'}). OK replaces your current county report with it. Cancel keeps yours.`)) {
+      if (saveReport(importedReport)) {
+        state.report = importedReport;
+        reportNote = '\n\nCounty sales report restored from the backup.';
+      } else {
+        reportNote = '\n\nThe county sales report could not be stored (browser storage blocked or full).';
+      }
+    } else {
+      reportNote = '\n\nKept your current county sales report.';
+    }
+  }
   render();
 
   alert(
-    (done.length ? `Imported ${done.length} list${done.length === 1 ? '' : 's'}:\n${done.join('\n')}` : 'Nothing was imported.') + prioNote +
+    (done.length ? `Imported ${done.length} list${done.length === 1 ? '' : 's'}:\n${done.join('\n')}` : 'No lists were imported.') + prioNote + reportNote +
     (skipped.length ? `\n\nKept your current copy of: ${skipped.join(', ')}` : '') +
     (problems.length ? `\n\nCould not read:\n${problems.join('\n')}` : '')
   );
@@ -1570,10 +1673,17 @@ function wireUi() {
   document.getElementById('add-brand-btn').addEventListener('click', openUploadModal);
   document.getElementById('import-snapshot-btn').addEventListener('click', importSnapshot);
   document.getElementById('backup-all-btn').addEventListener('click', () => {
-    if (!state.brands.length) { alert('There are no lists to back up yet.'); return; }
+    if (!state.brands.length && !state.report) { alert('There are no lists to back up yet.'); return; }
     const master = state.brands.find((b) => b.id === prio.masterBrandId);
-    exportAllLists(state.brands, state.accounts, { ...prio, masterBrandName: master ? master.name : '' });
+    exportAllLists(state.brands, state.accounts, { ...prio, masterBrandName: master ? master.name : '' }, state.report);
   });
+  document.getElementById('report-upload-btn').addEventListener('click', () => {
+    const input = document.getElementById('report-file');
+    input.value = '';
+    input.click();
+  });
+  document.getElementById('report-file').addEventListener('change', (ev) => handleReportFile(ev.target.files[0]));
+  document.getElementById('report-remove-btn').addEventListener('click', removeReport);
   document.getElementById('upload-cancel').addEventListener('click', closeUploadModal);
   document.getElementById('upload-submit').addEventListener('click', handleUpload);
 
@@ -1605,7 +1715,7 @@ function wireUi() {
 
   document.getElementById('clear-all-btn').addEventListener('click', async () => {
     const ok = confirm(
-      `Delete everything stored in this browser -- ${state.brands.length} list(s), ${state.accounts.length} account(s), all coordinates, and the current route?\n\n` +
+      `Delete everything stored in this browser -- ${state.brands.length} list(s), ${state.accounts.length} account(s), all coordinates, the county sales report, and the current route?\n\n` +
       `Your brand priorities stay. This cannot be undone. Click OK to delete, or Cancel to stop.`
     );
     if (!ok) return;

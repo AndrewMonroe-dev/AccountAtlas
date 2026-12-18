@@ -12,7 +12,7 @@
 //
 // VERSION is rewritten by `npm run bump` together with the ?v= markers.
 
-const VERSION = '20261027a';
+const VERSION = '20261218a';
 const CACHE = `aa-shell-${VERSION}`;
 const NEARBY_DATA_VERSION = '20261020'; // keep equal to NEARBY_DATA_VERSION in src/modules/mapView.js
 const NETWORK_TIMEOUT_MS = 4000;
@@ -34,6 +34,7 @@ const SHELL = [
   v('src/data/excelParser.js'),
   v('src/data/snapshot.js'),
   v('src/modules/brief.js'),
+  v('src/modules/countyReport.js'),
   v('src/modules/heatmap.js'),
   v('src/modules/mapView.js'),
   v('src/modules/priorities.js'),
