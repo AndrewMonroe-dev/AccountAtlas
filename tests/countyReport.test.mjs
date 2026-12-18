@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseCountyReport, cleanReport, loadReport, saveReport, reportHeat, reportSummary, periodLabel, pctText, changeBands,
-  DOWN_PALETTE, UP_PALETTE, NO_CHANGE_COLOR,
+  extremeOf, DOWN_PALETTE, UP_PALETTE, NO_CHANGE_COLOR, EXTREME_DOWN_COLOR, EXTREME_UP_COLOR,
 } from '../src/modules/countyReport.js';
 import { HEAT_ZERO_COLOR, loadHeatMode, saveHeatMode } from '../src/modules/heatmap.js';
 
@@ -83,29 +83,42 @@ test('percent change: growth from zero is "new", not +100%', () => {
   assert.equal(pctText(445, 448.666667), '+0.8%');
 });
 
-test('change shading: red down, blue up, gray for none, biggest drop darkest', () => {
+test('change shading: hot for down, cool green for up, gray for none, extremes get their own band', () => {
   const { report } = parseCountyReport(reportWorkbook(ROWS));
   const heat = reportHeat(report, 'rep-chg');
   const color = (name) => heat.colorFor(heat.values.get(name).value);
   assert.equal(color('saint clair'), NO_CHANGE_COLOR);
-  assert.equal(color('houghton'), DOWN_PALETTE[DOWN_PALETTE.length - 1]);
+  // Houghton -998 is more than twice Kent -100, Wayne +627 more than twice Ingham +50.5.
+  assert.equal(color('houghton'), EXTREME_DOWN_COLOR);
+  assert.equal(color('wayne'), EXTREME_UP_COLOR);
   assert.ok(DOWN_PALETTE.includes(color('kent')));
-  assert.notEqual(color('kent'), color('houghton'));
-  assert.equal(color('wayne'), UP_PALETTE[UP_PALETTE.length - 1]);
   assert.ok(UP_PALETTE.includes(color('luce')));
-  // Legend runs from biggest drop to biggest gain with zero in the middle.
+  assert.ok(UP_PALETTE.includes(color('ingham')));
+  assert.notEqual(color('luce'), color('ingham'));
+  // Legend runs from the extreme drop to the extreme gain with zero in the middle.
   const labels = heat.legend.map((l) => l.label);
-  assert.equal(labels[0], '-998');
+  assert.equal(labels[0], '-998 (extreme)');
   assert.ok(labels.includes('0'));
-  assert.equal(labels[labels.length - 1], '+627');
+  assert.equal(labels[labels.length - 1], '+627 (extreme)');
   assert.equal(heat.missingColor, HEAT_ZERO_COLOR);
 });
 
+test('extreme rule: only a value more than twice the next biggest on its side', () => {
+  assert.equal(extremeOf([1340, 447, 329]), 1340);
+  assert.equal(extremeOf([90.8, 89.3, 50]), null);
+  assert.equal(extremeOf([10, 5]), null); // exactly twice is not extreme
+  assert.equal(extremeOf([10, 10, 1]), null); // a tie at the top is not extreme
+  assert.equal(extremeOf([10]), null); // nothing to compare against
+});
+
 test('change bands keep a single-sided list sane', () => {
-  const b = changeBands([-5, -5, -1]);
+  const b = changeBands([-5, -5, -3]);
   assert.equal(b.colorFor(-5), DOWN_PALETTE[2]);
-  assert.equal(b.colorFor(-1), DOWN_PALETTE[0]);
+  assert.equal(b.colorFor(-3), DOWN_PALETTE[0]);
   assert.equal(b.colorFor(3), NO_CHANGE_COLOR); // not in the list
+  const x = changeBands([-50, -5, -3]);
+  assert.equal(x.colorFor(-50), EXTREME_DOWN_COLOR);
+  assert.equal(x.colorFor(-5), DOWN_PALETTE[2]);
 });
 
 test('case shading and tooltips for listed and unlisted counties', () => {

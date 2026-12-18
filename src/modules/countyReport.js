@@ -5,8 +5,8 @@
 // its own, separate from the brand lists. Pure functions plus localStorage, no
 // DOM and no Leaflet, so the parsing and the arithmetic can be tested alone.
 
-import { normalizeCountyName, escapeHtml } from '../core/util.js?v=20261218a';
-import { heatBands, formatAmount, HEAT_ZERO_COLOR } from './heatmap.js?v=20261218a';
+import { normalizeCountyName, escapeHtml } from '../core/util.js?v=20261218b';
+import { heatBands, formatAmount, HEAT_ZERO_COLOR } from './heatmap.js?v=20261218b';
 
 const KEY = 'aa-county-report-v1';
 
@@ -25,12 +25,21 @@ const MI_COUNTIES = new Set([
   'Tuscola', 'Van Buren', 'Washtenaw', 'Wayne', 'Wexford',
 ].map(normalizeCountyName));
 
-// Change in cases: red arm for down, blue arm for up (palest first in each),
-// gray for no change. Blue and red, not green and red, so colorblind readers
-// can still tell growth from decline.
-export const DOWN_PALETTE = ['#f9c9bb', '#ec7357', '#b3200f'];
-export const UP_PALETTE = ['#c2dbf2', '#5f9fd8', '#1f5a99'];
+// Change in cases runs hot to cool as it gets better (Andrew, 2026-12-18):
+// near-black for an extreme drop, dark red, orange, yellow for a small drop,
+// gray for none, then light green, green, deep teal-green for the biggest
+// gains. Each arm is listed palest first. Dark red and dark green are hard to
+// tell apart for red-green colorblind readers, so the gain end leans teal and
+// the hover text always carries the numbers.
+export const DOWN_PALETTE = ['#f8d27a', '#f08a3e', '#b3200f'];
+export const UP_PALETTE = ['#b9e3a3', '#4fae6e', '#157a6e'];
 export const NO_CHANGE_COLOR = '#e6e6e6';
+export const EXTREME_DOWN_COLOR = '#1c0f0f';
+export const EXTREME_UP_COLOR = '#08332d';
+// A county is "extreme" when its change is more than this many times the next
+// biggest change on the same side (Houghton's -1,340 against Oakland's -447 in
+// the December 2026 report). It gets its own band so the color shows its size.
+export const EXTREME_RATIO = 2;
 
 function cellText(v) {
   return v === null || v === undefined ? '' : String(v).trim();
@@ -221,9 +230,19 @@ export function signedAmount(n) {
   return n > 0 ? `+${s}` : s;
 }
 
+// The one value on a side (sizes, all positive) that is more than
+// EXTREME_RATIO times the next biggest, or null.
+export function extremeOf(sizes) {
+  // Duplicates kept: two counties tied at the top are not extreme, neither stands out.
+  const sorted = [...sizes].sort((x, y) => y - x);
+  return sorted.length >= 2 && sorted[0] > EXTREME_RATIO * sorted[1] ? sorted[0] : null;
+}
+
 // Splits change values into up to 3 bands per side, each band holding about
 // the same number of counties, like the volume heatmap. Equal values share a
-// band. Returns { colorFor(value), legend } with legend from most down to most up.
+// band. A side's extreme value (see extremeOf) is taken out first and gets its
+// own darkest band. Returns { colorFor(value), legend } with legend from most
+// down to most up.
 export function changeBands(values) {
   function arm(list, palette) {
     // Banded by rank among the distinct values, so ties can never pull two
@@ -245,10 +264,15 @@ export function changeBands(values) {
   }
   // Up: smallest growth is palest. Down: work on the size of the drop so the
   // biggest drop is darkest.
-  const up = arm(values.filter((v) => v > 0), UP_PALETTE);
-  const down = arm(values.filter((v) => v < 0).map((v) => -v), DOWN_PALETTE);
+  const upSizes = values.filter((v) => v > 0);
+  const downSizes = values.filter((v) => v < 0).map((v) => -v);
+  const upExtreme = extremeOf(upSizes);
+  const downExtreme = extremeOf(downSizes);
+  const up = arm(upSizes.filter((v) => v !== upExtreme), UP_PALETTE);
+  const down = arm(downSizes.filter((v) => v !== downExtreme), DOWN_PALETTE);
   const label = (min, max) => (min === max ? signedAmount(min) : `${signedAmount(min)} to ${signedAmount(max)}`);
   const legend = [
+    ...(downExtreme !== null ? [{ color: EXTREME_DOWN_COLOR, label: `${signedAmount(-downExtreme)} (extreme)` }] : []),
     ...[...down.ranges.keys()].sort((x, y) => y - x).map((b) => {
       const r = down.ranges.get(b);
       return { color: r.color, label: label(-r.max, -r.min) };
@@ -258,10 +282,13 @@ export function changeBands(values) {
       const r = up.ranges.get(b);
       return { color: r.color, label: label(r.min, r.max) };
     }),
+    ...(upExtreme !== null ? [{ color: EXTREME_UP_COLOR, label: `${signedAmount(upExtreme)} (extreme)` }] : []),
   ];
   return {
     legend,
     colorFor: (v) => {
+      if (downExtreme !== null && v === -downExtreme) return EXTREME_DOWN_COLOR;
+      if (upExtreme !== null && v === upExtreme) return EXTREME_UP_COLOR;
       if (v > 0 && up.band.has(v)) return up.colorOf(up.band.get(v));
       if (v < 0 && down.band.has(-v)) return down.colorOf(down.band.get(-v));
       return NO_CHANGE_COLOR;
@@ -303,7 +330,7 @@ export function reportHeat(report, mode) {
     tooltip,
     missingColor: HEAT_ZERO_COLOR,
     legendTitle: mode === 'rep-chg'
-      ? 'Red is down, blue is up, darker means a bigger change. Each side is split into up to 3 bands holding about the same number of counties.'
+      ? 'Hot colors are down, cool greens are up, darker means a bigger change. Each side is split into up to 3 bands holding about the same number of counties. A county more than twice the next biggest change on its side gets its own extreme band.'
       : 'Darker means more cases. Counties are sorted into up to 7 bands holding about the same number of counties each.',
   };
 }
