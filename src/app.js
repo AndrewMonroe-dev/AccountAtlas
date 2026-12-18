@@ -1,28 +1,28 @@
-import { splashDone } from './modules/splash.js?v=20261218b';
-import * as db from './core/db.js?v=20261218b';
-import { escapeHtml, normalizeCountyName, loadScriptOnce, newId, parseLatLon, inMichigan } from './core/util.js?v=20261218b';
-import { parseBrandWorkbook, brandStats, normalizeAddressKey } from './data/excelParser.js?v=20261218b';
-import { diffLists, describeDiff } from './data/diff.js?v=20261218b';
-import { exportAddressesForGeocoding, importCoordinates, exportFilteredAccounts } from './data/csvTools.js?v=20261218b';
-import { exportBrandSnapshot, exportAllLists, exportStandaloneViewer, parseSnapshotFile } from './data/snapshot.js?v=20261218b';
+import { splashDone } from './modules/splash.js?v=20261218c';
+import * as db from './core/db.js?v=20261218c';
+import { escapeHtml, normalizeCountyName, loadScriptOnce, newId, parseLatLon, inMichigan } from './core/util.js?v=20261218c';
+import { parseBrandWorkbook, brandStats, normalizeAddressKey } from './data/excelParser.js?v=20261218c';
+import { diffLists, describeDiff } from './data/diff.js?v=20261218c';
+import { exportAddressesForGeocoding, importCoordinates, exportFilteredAccounts } from './data/csvTools.js?v=20261218c';
+import { exportBrandSnapshot, exportAllLists, exportStandaloneViewer, parseSnapshotFile } from './data/snapshot.js?v=20261218c';
 import {
   initMap, renderChoropleth, renderPins, flyToCounty, getMap, mapsUrlFor,
   renderRouteStops, showUserLocation, fitToPoints, focusAccount, setPinsVisible, closeDetailPanel, isDetailOpen,
   beginPlacement, cancelPlacement, isPlacing,
-} from './modules/mapView.js?v=20261218b';
+} from './modules/mapView.js?v=20261218c';
 import {
   countyHeat, formatAmount, loadHeatMode, saveHeatMode, loadHeatOn, saveHeatOn, loadDotsOn, saveDotsOn, loadSkuOff, saveSkuOff,
-} from './modules/heatmap.js?v=20261218b';
+} from './modules/heatmap.js?v=20261218c';
 import {
   IGNORE, norm, defaultPriorities, loadPriorities, savePriorities, cleanPriorities, flatOrder, todayString, matchSkus, moveEntry, addEntry, removeEntry, setOnPremise,
-} from './modules/priorities.js?v=20261218b';
+} from './modules/priorities.js?v=20261218c';
 import {
   REPORT_MODES, REPORT_STORAGE_KEY, parseCountyReport, cleanReport, loadReport, saveReport, reportHeat, reportSummary,
-} from './modules/countyReport.js?v=20261218b';
-import { buildBriefs, splitRows, shortSku, rankBestBets } from './modules/brief.js?v=20261218b';
+} from './modules/countyReport.js?v=20261218c';
+import { buildBriefs, splitRows, shortSku, rankBestBets } from './modules/brief.js?v=20261218c';
 import {
   MAX_STOPS, LEG_SIZE, haversineMiles, optimizeOrder, pathMiles, googleRouteUrl, routeLegs, legUrl, stopFromAccount, stopFromPlace, placeStopId, loadRoute, saveRoute,
-} from './modules/route.js?v=20261218b';
+} from './modules/route.js?v=20261218c';
 
 const BRAND_COLORS = ['#a97a2e', '#35748c', '#6f5a70', '#4f7a4b', '#a1442f', '#7a5a9e'];
 
@@ -189,7 +189,7 @@ function renderHeatBar(note, brand, heat) {
   const modes = state.brands.length ? [['sold', 'Sold %'], ['total', 'Volume total'], ['avg', 'Volume per account']] : [];
   if (state.report) {
     const r = state.report;
-    modes.push(['rep-cur', `Report ${r.curYear}`], ['rep-prev', `Report ${r.prevYear}`], ['rep-chg', 'Report change']);
+    modes.push(['rep-cur', `Report ${r.curYear}`], ['rep-prev', `Report ${r.prevYear}`], ['rep-chg', 'Report % change']);
   }
   const legend = heat
     ? `<span class="heat-legend" title="${escapeHtml(heat.legendTitle || '')}">`

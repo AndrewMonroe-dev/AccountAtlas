@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseCountyReport, cleanReport, loadReport, saveReport, reportHeat, reportSummary, periodLabel, pctText, changeBands,
-  extremeOf, DOWN_PALETTE, UP_PALETTE, NO_CHANGE_COLOR, EXTREME_DOWN_COLOR, EXTREME_UP_COLOR,
+  pctChange, pctLabel, DOWN_PALETTE, UP_PALETTE, NO_CHANGE_COLOR,
 } from '../src/modules/countyReport.js';
 import { HEAT_ZERO_COLOR, loadHeatMode, saveHeatMode } from '../src/modules/heatmap.js';
 
@@ -83,32 +83,39 @@ test('percent change: growth from zero is "new", not +100%', () => {
   assert.equal(pctText(445, 448.666667), '+0.8%');
 });
 
-test('change shading: hot for down, cool green for up, gray for none, extremes get their own band', () => {
+test('% change shading: by percent only, hot for decline, blue for growth, gray at 0%', () => {
   const { report } = parseCountyReport(reportWorkbook(ROWS));
   const heat = reportHeat(report, 'rep-chg');
   const color = (name) => heat.colorFor(heat.values.get(name).value);
+  // Houghton -99.8% is worse than Kent -25%, Wayne +623% beats Ingham +50.5%.
+  assert.equal(color('houghton'), DOWN_PALETTE[2]);
+  assert.equal(color('kent'), DOWN_PALETTE[0]);
   assert.equal(color('saint clair'), NO_CHANGE_COLOR);
-  // Houghton -998 is more than twice Kent -100, Wayne +627 more than twice Ingham +50.5.
-  assert.equal(color('houghton'), EXTREME_DOWN_COLOR);
-  assert.equal(color('wayne'), EXTREME_UP_COLOR);
-  assert.ok(DOWN_PALETTE.includes(color('kent')));
-  assert.ok(UP_PALETTE.includes(color('luce')));
-  assert.ok(UP_PALETTE.includes(color('ingham')));
-  assert.notEqual(color('luce'), color('ingham'));
-  // Legend runs from the extreme drop to the extreme gain with zero in the middle.
-  const labels = heat.legend.map((l) => l.label);
-  assert.equal(labels[0], '-998 (extreme)');
-  assert.ok(labels.includes('0'));
-  assert.equal(labels[labels.length - 1], '+627 (extreme)');
+  assert.equal(color('ingham'), UP_PALETTE[0]);
+  assert.equal(color('wayne'), UP_PALETTE[2]);
+  assert.equal(color('luce'), UP_PALETTE[2]); // 0 to 1: no percent, counts as the highest
+  assert.deepEqual(heat.legend.map((l) => l.label), ['-99.8%', '-25.0%', '0%', '+50.5%', '+623.4%', 'new']);
   assert.equal(heat.missingColor, HEAT_ZERO_COLOR);
 });
 
-test('extreme rule: only a value more than twice the next biggest on its side', () => {
-  assert.equal(extremeOf([1340, 447, 329]), 1340);
-  assert.equal(extremeOf([90.8, 89.3, 50]), null);
-  assert.equal(extremeOf([10, 5]), null); // exactly twice is not extreme
-  assert.equal(extremeOf([10, 10, 1]), null); // a tie at the top is not extreme
-  assert.equal(extremeOf([10]), null); // nothing to compare against
+test('% change ignores case size: a small county with a big percent outranks a big county', () => {
+  const { report } = parseCountyReport(reportWorkbook([['Gratiot', 4, 16], ['Oakland', 3000, 3600], ['Kent', 2000, 2100]]));
+  const heat = reportHeat(report, 'rep-chg');
+  const values = Object.fromEntries([...heat.values].map(([k, v]) => [k, v.value]));
+  assert.equal(values.gratiot, 300);
+  assert.equal(values.oakland, 20);
+  assert.equal(heat.colorFor(values.gratiot), UP_PALETTE[2]);
+  assert.equal(heat.colorFor(values.kent), UP_PALETTE[0]);
+});
+
+test('pctChange and pctLabel', () => {
+  assert.equal(pctChange(0, 1), Infinity);
+  assert.equal(pctChange(0, 0), 0);
+  assert.equal(pctChange(200, 150), -25);
+  assert.equal(pctLabel(Infinity), 'new');
+  assert.equal(pctLabel(-0.34), '-0.3%');
+  assert.equal(pctLabel(314.03), '+314.0%');
+  assert.equal(pctLabel(-31.82), '-31.8%');
 });
 
 test('change bands keep a single-sided list sane', () => {
@@ -116,9 +123,6 @@ test('change bands keep a single-sided list sane', () => {
   assert.equal(b.colorFor(-5), DOWN_PALETTE[2]);
   assert.equal(b.colorFor(-3), DOWN_PALETTE[0]);
   assert.equal(b.colorFor(3), NO_CHANGE_COLOR); // not in the list
-  const x = changeBands([-50, -5, -3]);
-  assert.equal(x.colorFor(-50), EXTREME_DOWN_COLOR);
-  assert.equal(x.colorFor(-5), DOWN_PALETTE[2]);
 });
 
 test('case shading and tooltips for listed and unlisted counties', () => {
